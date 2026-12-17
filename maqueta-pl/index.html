@@ -1,0 +1,992 @@
+<!doctype html>
+<!-- Qué hace: demo local del pedido #727 de Thomas (27/11/2026): «Un bot que de atención al toque en WhatsApp y organice
+     los mensajes… contabilice registre y administre pedidos». Un solo archivo, sin internet ni WhatsApp real: simulador de
+     chat con respuestas por reglas (8 consultas típicas de una agencia de envíos), bandeja ordenada por etiqueta y registro
+     de pedidos con tablero del día y exportación a CSV. Precios y datos marcados «(ejemplo)». Los datos quedan en el
+     navegador (localStorage). Se abre con `node negocio/via-cargo/demo_app/servir.mjs` o directo como archivo en el celu.
+     30/11: Juani (el dueño) pidió que los envíos grandes los cotice él: arriba de un monto configurable (por defecto
+     ARS 80.000) el bot no da precio, le pasa el chat y deja el pedido «A cotizar». En la versión real el precio sale del
+     cotizador oficial de Vía Cargo; la demo usa una tabla de ejemplo.
+     01/12: Juani (audio): «una planilla también que haga el bot para que el cliente llene esos datos… y ya nos queda a nosotros
+     todo servido para cotizarlo o que lo cotice mismo el bot». Al pedir precio, el bot manda una planilla dentro del chat con
+     los mismos datos que pide el cotizador oficial (destino, bultos, peso, medidas, valor declarado, entrega y pago). Hasta el
+     tope la cotiza el bot; arriba del tope o con un destino que no conoce, el pedido le llega a Juani «A cotizar» con todo
+     servido y un botón para copiar los datos a STS. En WhatsApp real esto es un link a la planilla (app gratis) o un
+     WhatsApp Flow (con la API de Meta): ver investigacion.md.
+     01/12 (Thomas a Juani: «que de alguna manera te organice… cada pedido, para que haga mas eficiente tu laburo»): Pedidos
+     con 4 estados (Nuevo, A cotizar, Cotizado, Despachado; Reclamo aparte), botones por estado con su cantidad, filtro por
+     día y «Copiar para STS» en cada pedido. Clave de guardado v2 porque cambiaron los estados.
+     02/12: Juani (audio): «un usuario que sea controlador, que sea el mío… que los demás no puedan acceder», «otros usuarios para
+     los chicos» y el grupo de WhatsApp «Apuntes» con los pendientes del día siguiente adentro del sistema. Usuarios: Juani
+     (encargado, entra con PIN) ve todo, incluida la pestaña Caja (cobrado por medio, gastos y efectivo esperado) y sus apuntes
+     «solo para mí»; los usuarios de mostrador ven chat, pedidos y apuntes, sin totales de plata, sin tope ni CSV: lo privado no
+     se dibuja (no se oculta con CSS). En la demo el PIN es de ejemplo y todo queda en el navegador; en la versión real los
+     permisos se validan en el servidor. Espec: index.html.espec.json; revisión: index.html.revision.json.
+     15/12: Juani pidió mosaicos para entrar a sus apps (Thomas #1621 y #1628). Pestaña Inicio: STS, WhatsApp, Mercado Pago,
+     Seguimiento y Cotizador se abren en otra ventana, cada uno con su usuario de siempre (no se guarda ninguna clave ni hay
+     conexión con esos sistemas); Pedidos, Apuntes y Caja abren su pestaña. «SPS» pasó a «STS» (Sales Terminal System, el
+     acceso de agencias): inferido, falta que Juani lo confirme.
+     17/12: Juani (audios 10:26 y 10:28): «Está perfecto así los mosaicos… un lugar donde esté todo centrado… ese es el sistema que
+     usaría». Inicio pasa a un panal de hexágonos centrado (STS en el medio) con los 3 pasos de carga abajo; maqueta para el piloto. -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mostrador digital</title>
+<style>
+:root{
+  --papel:#F6F3EC; --carton:#E9DFCB; --tinta:#1E2B2F; --tinta2:#5A6870; --linea:#D8CDB6;
+  --cinta:#F2C230; --cinta-t:#3A2E00; --verde:#2F7D5B; --burbuja-c:#DDEFE4; --burbuja-b:#FFFFFF;
+  --alerta:#B4442E; --chip:#FFF8E1; --sombra:0 1px 0 rgba(30,43,47,.08);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --papel:#14191B; --carton:#1D2427; --tinta:#ECE7DC; --tinta2:#A3AEB3; --linea:#2E383C;
+    --cinta:#E8B923; --cinta-t:#241C00; --verde:#5DBB8E; --burbuja-c:#21392D; --burbuja-b:#232B2E;
+    --alerta:#E07A62; --chip:#2A2616;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--papel);color:var(--tinta);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
+.app{max-width:1440px;margin:0 auto;min-height:100%;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:2px solid var(--tinta)}
+.sello{width:38px;height:38px;border:2px solid var(--tinta);border-radius:6px;display:grid;place-items:center;font-weight:800;transform:rotate(-4deg);background:var(--cinta);color:var(--cinta-t)}
+header h1{font-size:18px;margin:0;letter-spacing:-.01em}
+header p{margin:0;color:var(--tinta2);font-size:12.5px}
+header p.corto{display:none}
+.ej{font-size:11px;color:var(--tinta2);font-style:italic}
+nav{display:flex;gap:6px;padding:10px 16px 0}
+nav button{flex:1;max-width:220px;padding:10px 12px;border:2px solid var(--tinta);border-bottom:none;border-radius:8px 8px 0 0;background:var(--carton);color:var(--tinta);font:inherit;font-weight:650;cursor:pointer}
+nav button[aria-selected="true"]{background:var(--papel);position:relative;top:2px}
+main{flex:1;border-top:2px solid var(--tinta);padding:14px 16px 24px}
+.vista{display:none}.vista.on{display:block}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--cinta);outline-offset:2px}
+
+/* chat */
+.chat-wrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px}
+.tel{border:2px solid var(--tinta);border-radius:18px;overflow:hidden;display:flex;flex-direction:column;height:min(640px,calc(100vh - 190px));background:var(--carton)}
+.tel-top{background:var(--tinta);color:var(--papel);padding:10px 14px;display:flex;justify-content:space-between;align-items:center;font-size:14px}
+.tel-top b{font-size:15px}
+.msgs{flex:1;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:82%;padding:8px 11px;border-radius:12px;white-space:pre-wrap;box-shadow:var(--sombra);font-size:14.5px}
+.m.c{align-self:flex-end;background:var(--burbuja-c);border-bottom-right-radius:3px}
+.m.b{align-self:flex-start;background:var(--burbuja-b);border-bottom-left-radius:3px}
+.m .h{display:block;font-size:10.5px;color:var(--tinta2);text-align:right;margin-top:3px}
+.m.sys{align-self:center;background:var(--chip);font-size:12px;color:var(--tinta2);box-shadow:none}
+.planilla{align-self:flex-start;width:min(100%,330px);background:var(--burbuja-b);border:2px solid var(--verde);border-radius:12px;padding:10px 12px;box-shadow:var(--sombra)}
+.planilla h3{margin:0 0 2px;font-size:15px}
+.planilla p{margin:0 0 6px;font-size:12.5px;color:var(--tinta2)}
+.planilla label{display:block;font-size:13.5px;color:var(--tinta);margin:7px 0 2px}
+.planilla input,.planilla select{width:100%;padding:6px 8px;border:1px solid var(--linea);border-radius:7px;font:inherit;font-size:14px;background:var(--papel);color:var(--tinta)}
+.planilla .tres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.planilla .dos{grid-template-columns:repeat(2,minmax(0,1fr))}
+.planilla button{width:100%;margin-top:9px;border:0;border-radius:8px;padding:9px;background:var(--verde);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.planilla.lista{border-style:dashed;opacity:.8}
+.nota{display:block;font-size:12px;color:var(--tinta2)}
+.copiar-sps{display:block;width:max-content;margin-top:4px;border:1px solid var(--tinta);background:var(--cinta);color:var(--cinta-t);border-radius:6px;padding:2px 8px;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.umbral{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px 0;font-size:13px;color:var(--tinta2)}
+.umbral input{width:96px;border:1px solid var(--linea);background:var(--papel);color:var(--tinta);border-radius:6px;padding:4px 6px;font:inherit;font-size:13px}
+.sug{display:flex;gap:6px;overflow-x:auto;padding:8px 10px 0;scrollbar-width:none}
+.sug button{white-space:nowrap;border:1px solid var(--linea);background:var(--papel);color:var(--tinta);border-radius:999px;padding:6px 11px;font:inherit;font-size:13px;cursor:pointer}
+form.escribir{display:flex;gap:8px;padding:10px}
+form.escribir input{flex:1;min-width:0;border:2px solid var(--tinta);border-radius:999px;padding:10px 14px;font:inherit;background:var(--papel);color:var(--tinta)}
+form.escribir button{border:2px solid var(--tinta);background:var(--verde);color:#fff;border-radius:999px;padding:0 16px;font:inherit;font-weight:700;cursor:pointer}
+.bandeja h2,.panel h2{font-size:14px;margin:0 0 8px}
+.bandeja ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.bandeja li{border:1px solid var(--linea);border-radius:10px;padding:8px 10px;background:var(--papel);display:grid;grid-template-columns:1fr auto;gap:2px 8px}
+.bandeja li small{color:var(--tinta2);grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.et{font-size:11.5px;font-weight:700;padding:2px 7px;border-radius:5px;background:var(--carton);align-self:start}
+.et.humano{background:var(--alerta);color:#fff}.et.bot{background:var(--verde);color:#fff}
+.filtros{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}
+.filtros button{border:1px solid var(--linea);background:var(--papel);color:var(--tinta);border-radius:6px;padding:4px 8px;font:inherit;font-size:12.5px;cursor:pointer}
+.filtros button[aria-pressed="true"]{background:var(--tinta);color:var(--papel);border-color:var(--tinta)}
+
+/* pedidos */
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.kpi{border:2px solid var(--tinta);border-radius:10px;padding:10px 12px;background:var(--papel)}
+.kpi b{display:block;font-size:24px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.kpi span{font-size:12.5px;color:var(--tinta2)}
+.kpi.tape{background:var(--cinta);color:var(--cinta-t);border-color:var(--cinta-t)}
+.kpi.tape span{color:var(--cinta-t)}
+.grid-p{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px}
+@media (max-width:1400px){.grid-p{grid-template-columns:260px minmax(0,1fr)}}
+.panel{border:1px solid var(--linea);border-radius:12px;padding:12px;background:var(--papel)}
+.panel label{display:block;font-size:12.5px;color:var(--tinta2);margin:8px 0 3px}
+.panel input,.panel select{width:100%;padding:8px 9px;border:1px solid var(--linea);border-radius:7px;font:inherit;background:var(--papel);color:var(--tinta)}
+.dos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{border:2px solid var(--tinta);background:var(--tinta);color:var(--papel);border-radius:8px;padding:9px 12px;font:inherit;font-weight:700;cursor:pointer}
+.btn.claro{background:var(--papel);color:var(--tinta)}
+.acciones{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-size:12px;color:var(--tinta2);font-weight:600;border-bottom:2px solid var(--tinta);padding:6px}
+td{border-bottom:1px solid var(--linea);padding:6px;vertical-align:middle}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+table{min-width:860px}
+td.num,td:nth-child(2){white-space:nowrap}
+td select{min-width:118px;padding:4px;border:1px solid var(--linea);border-radius:6px;background:var(--papel);color:var(--tinta);font:inherit;font-size:13px}
+.cobrado{color:var(--verde);font-weight:700}.pend{color:var(--alerta);font-weight:700}
+.tabla-scroll{overflow-x:auto}
+footer{padding:10px 16px;color:var(--tinta2);font-size:12px;border-top:1px solid var(--linea);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.aviso{margin:10px 16px 0;padding:10px 12px;border:2px solid var(--alerta);border-radius:8px;background:var(--papel);color:var(--tinta);font-size:15px;font-weight:600}
+.dup{margin:8px 0 0;color:var(--alerta);font-size:14px;font-weight:600}
+.dup:empty{display:none}
+.mas-datos{margin:8px 0 4px;border-top:1px solid var(--linea);padding-top:8px}
+.mas-datos summary{cursor:pointer;font-weight:600;font-size:14px;padding:4px 0}
+.mas-datos .tres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+footer button{background:none;border:none;color:var(--tinta2);text-decoration:underline;font:inherit;cursor:pointer}
+
+@media (max-width:860px){
+  .chat-wrap,.grid-p{grid-template-columns:minmax(0,1fr)}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpis .kpi:first-child{grid-column:1/-1}
+  .tel{height:calc(100vh - 170px);min-height:460px}
+  header p{display:none}
+  header p.corto{display:block;font-size:13px}
+}
+/* celu: el registro va primero y cada pedido es una tarjeta (01/12, la tabla se cortaba a 375 px) */
+@media (max-width:600px){
+  .grid-p>div.panel{order:-1}
+  .acciones>div{display:grid !important;grid-template-columns:1fr 1fr;width:100%}
+  #csv{display:none}
+  table{min-width:0}
+  thead{display:none}
+  #tb tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 10px;border:1px solid var(--linea);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+  #tb td{border:0;padding:0}
+  #tb td:first-child{display:none}
+  #tb td:nth-child(3){order:-2;grid-column:1/-1;font-weight:700}
+  #tb td:nth-child(4){order:-1;grid-column:1/-1}
+  #tb td[colspan]{display:block;grid-column:1/-1}
+  #tb td:nth-child(7),#tb td:nth-child(8){grid-column:span 3}
+  #tb td[data-l]::before{content:attr(data-l);display:block;font-size:11.5px;color:var(--tinta2)}
+  #tb td.num{text-align:left}
+  td select{min-width:0;max-width:100%}
+  .copiar-sps{display:block;margin-top:8px}
+}
+/* usuarios, apuntes y caja (02/12) */
+header{flex-wrap:wrap}
+.quien{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--tinta2)}
+.quien select{padding:6px 8px;border:2px solid var(--tinta);border-radius:8px;background:var(--papel);color:var(--tinta);font:inherit;font-weight:650;min-height:34px}
+.rol{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--linea);background:var(--chip);color:var(--tinta)}
+#f-pin{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#f-pin[hidden]{display:none}
+#f-pin input{width:150px;padding:6px 8px;border:1px solid var(--linea);border-radius:7px;font:inherit;background:var(--papel);color:var(--tinta);min-height:34px}
+#f-pin .btn{padding:6px 12px;min-height:34px}
+#pin-err{color:var(--alerta);font-weight:700}
+nav .sm{display:none}
+.apu{max-width:760px}
+.anotar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+.anotar input[type=text]{flex:1 1 260px;min-width:0;border:2px solid var(--tinta);border-radius:10px;padding:10px 12px;font:inherit;background:var(--papel);color:var(--tinta)}
+.anotar select{padding:9px;border:1px solid var(--linea);border-radius:8px;background:var(--papel);color:var(--tinta);font:inherit;min-height:40px}
+.anotar .priv{display:flex;gap:6px;align-items:center;font-size:13.5px;color:var(--tinta);min-height:40px}
+.anotar .priv input{width:24px;height:24px;margin:0;accent-color:var(--tinta)}
+.dia-apu{margin:0 0 18px}
+.dia-apu h2{font-size:15px;margin:0 0 6px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.dia-apu h2 span{font-size:12.5px;color:var(--tinta2);font-weight:500}
+.dia-apu ul{list-style:none;margin:0;padding:0;border-top:2px solid var(--tinta)}
+.dia-apu li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:2px 10px;padding:9px 2px;border-bottom:1px solid var(--linea);align-items:start}
+.dia-apu li input{width:24px;height:24px;margin:0;accent-color:var(--verde);cursor:pointer}
+.dia-apu .txt{font-size:15px;cursor:pointer}
+.dia-apu li.hecho .txt{text-decoration:line-through;color:var(--tinta2)}
+.dia-apu .meta{grid-column:2;font-size:12px;color:var(--tinta2)}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:4px;margin-left:6px;vertical-align:1px;text-decoration:none}
+.tag.priv{background:var(--tinta);color:var(--papel)}
+.tag.atr{background:var(--alerta);color:var(--papel)}
+.nota-demo{font-size:12.5px;color:var(--tinta2);margin:0 0 12px;max-width:760px}
+.kpis.k4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.caja-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px}
+table.mov{min-width:0}
+table.mov td{white-space:normal}
+table.mov td.num,table.mov td:first-child{white-space:nowrap}
+@media (max-width:860px){
+  .caja-grid{grid-template-columns:minmax(0,1fr)}
+  .kpis.k4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpis.k4 .kpi:first-child{grid-column:auto}
+  nav{gap:4px;padding:10px 10px 0}
+  nav .lg{display:none} nav .sm{display:inline}
+  nav button{padding:9px 4px;font-size:14px}
+  .quien{margin-left:0;width:100%}
+}
+@media (max-width:600px){ table.mov thead{display:table-header-group} }
+@media (prefers-reduced-motion:no-preference){.m:last-child{animation:entra .18s ease-out}@keyframes entra{from{opacity:0;transform:translateY(4px)}}}
+/* mosaicos (15/12) → panal (17/12). Juani: «un lugar donde esté todo centrado»; Thomas: «a vos te gustaba la forma de hexágono».
+   STS en el centro con el color de la cinta; lo de afuera en blanco y lo de la agencia en cartón */
+.mos-wrap{max-width:540px;margin:0 auto;text-align:center}
+.mos-wrap h2{font-size:18px;margin:4px 0 0}
+.mos-wrap h2+p{margin:2px 0 12px;font-size:14px;color:var(--tinta2)}
+.panal{--w:min(140px,31.5%);--g:6px}
+.fila{display:flex;justify-content:center;gap:var(--g)}
+.fila+.fila{margin-top:calc(var(--w) * -.2887 + var(--g) * .866)}
+.hx{position:relative;display:block;width:var(--w);aspect-ratio:.866;flex:none;padding:0;border:0;background:var(--tinta);clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);color:var(--tinta);font:inherit;text-decoration:none;cursor:pointer}
+.hx .in{position:absolute;inset:2.5px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:var(--papel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0 9%;text-align:center}
+.hx svg{width:28px;height:28px;margin-bottom:3px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.hx b{font-size:16px;line-height:1.1;letter-spacing:-.01em}
+.hx small{font-size:12.5px;line-height:1.2;color:var(--tinta2)}
+.hx.sts .in{background:var(--cinta);color:var(--cinta-t)}
+.hx.sts svg{width:34px;height:34px}
+.hx.sts b{font-size:26px;line-height:1}
+.hx.sts small{color:var(--cinta-t)}
+.hx.int .in{background:var(--carton)}
+.hx.int small{color:var(--tinta)}
+.hx:hover .in{filter:brightness(.95)}
+.hx:focus-visible{outline:none;background:var(--verde)}
+.hx:focus-visible .in{inset:5px}
+.ley{display:flex;justify-content:center;gap:16px;margin:12px 0 0;font-size:13px;color:var(--tinta2)}
+.ley i{display:inline-block;width:11px;height:11px;margin-right:5px;border:1.5px solid var(--tinta);border-radius:2px;vertical-align:-1px;background:var(--papel)}
+.ley i.c{background:var(--carton)}
+.pasos{max-width:440px;margin:14px auto 0;padding:10px 14px 10px 32px;border:1.5px dashed var(--linea);border-radius:10px;text-align:left;font-size:14px;line-height:1.4}
+.pasos li+li{margin-top:3px}
+@media (max-width:600px){
+  .panal{--g:5px}
+  .hx svg{width:22px;height:22px;margin-bottom:1px}
+  .hx b{font-size:14px}
+  .hx small{font-size:11px}
+  .hx.sts b{font-size:21px}
+  .hx.sts svg{width:26px;height:26px}
+  .ley{gap:10px;font-size:12px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="sello" aria-hidden="true">PL</div>
+    <div><h1>Mostrador digital · Agencia Parque Leloir</h1>
+    <p>Demo: el bot contesta al toque, ordena los chats y cada pedido queda registrado. Precios y datos <span class="ej">(ejemplo)</span>.</p>
+    <p class="corto">Cada pedido de WhatsApp, ordenado y listo para STS. Datos <span class="ej">(ejemplo)</span>.</p></div>
+    <div class="quien">
+      <label for="usr">Entrás como</label><select id="usr" disabled></select>
+      <span class="rol" id="rol"></span>
+      <form id="f-pin" hidden autocomplete="off"><input id="pin" type="password" inputmode="numeric" maxlength="6" placeholder="PIN (ejemplo: 1234)" aria-label="PIN de Juani"><button class="btn">Entrar</button><span id="pin-err" role="alert"></span></form>
+    </div>
+  </header>
+  <p class="aviso" id="aviso" role="alert" hidden></p>
+  <nav role="tablist">
+    <button role="tab" id="t-ini" aria-selected="true" data-v="ini">Inicio</button>
+    <button role="tab" id="t-chat" aria-selected="false" data-v="chat"><span class="lg">WhatsApp del cliente</span><span class="sm">Chat</span></button>
+    <button role="tab" id="t-ped" aria-selected="false" data-v="ped">Pedidos</button>
+    <button role="tab" id="t-apu" aria-selected="false" data-v="apu">Apuntes</button>
+  </nav>
+  <main>
+    <section class="vista on" id="v-ini" role="tabpanel" aria-labelledby="t-ini"></section>
+
+    <section class="vista" id="v-chat" role="tabpanel" aria-labelledby="t-chat">
+      <div class="chat-wrap">
+        <div class="tel">
+          <div class="tel-top"><b>Agencia Parque Leloir</b><span id="reloj"></span></div>
+          <div class="msgs" id="msgs" aria-live="polite"></div>
+          <div id="umbral-slot"></div>
+          <div class="sug" id="sug"></div>
+          <form class="escribir" id="f-chat" autocomplete="off">
+            <input id="in-chat" placeholder="Escribí como cliente…" aria-label="Mensaje del cliente">
+            <button>Enviar</button>
+          </form>
+        </div>
+        <aside class="bandeja">
+          <h2>Bandeja ordenada</h2>
+          <div class="filtros" id="filtros"></div>
+          <ul id="lista-chats"></ul>
+        </aside>
+      </div>
+    </section>
+
+    <section class="vista" id="v-ped" role="tabpanel" aria-labelledby="t-ped">
+      <div class="kpis" id="kpis"></div>
+      <div class="grid-p">
+        <form class="panel" id="f-ped" autocomplete="off">
+          <h2>Cargar pedido</h2>
+          <label for="p-cli">Cliente</label><input id="p-cli" required>
+          <label for="p-tel">WhatsApp</label><input id="p-tel" inputmode="tel">
+          <label for="p-dest">Destino</label><input id="p-dest" required>
+          <div class="dos">
+            <div><label for="p-bul">Bultos</label><input id="p-bul" type="number" min="1" value="1"></div>
+            <div><label for="p-kg">Kg</label><input id="p-kg" type="number" min="0" step="0.5" value="1"></div>
+          </div>
+          <div class="dos">
+            <div><label for="p-mod">Entrega</label><select id="p-mod"><option>En agencia</option><option>Retiro a domicilio</option></select></div>
+            <div><label for="p-pre">Precio $</label><input id="p-pre" type="number" min="0" step="100"></div>
+          </div>
+          <details class="mas-datos"><summary>Medidas, valor y pago (los pide STS)</summary>
+            <div class="tres">
+              <div><label for="p-al">Alto cm</label><input id="p-al" type="number" min="1"></div>
+              <div><label for="p-an">Ancho cm</label><input id="p-an" type="number" min="1"></div>
+              <div><label for="p-pr">Prof. cm</label><input id="p-pr" type="number" min="1"></div>
+            </div>
+            <div class="dos">
+              <div><label for="p-val">Valor $</label><input id="p-val" type="number" min="0" step="any"></div>
+              <div><label for="p-pago">Paga</label><select id="p-pago"><option>En origen</option><option>En destino</option></select></div>
+            </div>
+          </details>
+          <p class="ej" id="p-sug"></p>
+          <p class="dup" id="p-dup" role="alert"></p>
+          <button class="btn" style="width:100%;margin-top:6px">Guardar pedido</button>
+        </form>
+        <div class="panel">
+          <div class="acciones">
+            <h2 style="margin:0">Registro</h2>
+            <div style="display:flex;gap:8px" id="acc-ped">
+              <input type="date" id="dia-ped" aria-label="Día">
+              <select id="filtro-ped" aria-label="Filtrar pedidos"><option value="dia">Ese día</option><option value="todos">Todos los días</option><option value="pend">Sin cobrar</option></select>
+            </div>
+          </div>
+          <div class="filtros" id="estados-ped" aria-label="Filtrar por estado"></div>
+          <div class="tabla-scroll"><table>
+            <thead><tr><th>#</th><th>Hora</th><th>Cliente</th><th>Destino</th><th>Bultos</th><th class="num">Precio</th><th>Estado</th><th>Cobro</th><th>Origen</th></tr></thead>
+            <tbody id="tb"></tbody>
+          </table></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="vista" id="v-apu" role="tabpanel" aria-labelledby="t-apu">
+      <div class="apu">
+        <form class="anotar" id="f-apu" autocomplete="off">
+          <input type="text" id="apu-txt" placeholder="Anotá un pendiente…" aria-label="Pendiente" required>
+          <select id="apu-para" aria-label="Para cuándo"><option value="1">Para mañana</option><option value="0">Para hoy</option></select>
+          <span id="apu-priv-slot"></span>
+          <button class="btn">Anotar</button>
+        </form>
+        <p class="dup" id="apu-dup" role="alert"></p>
+        <div id="apu-listas"></div>
+      </div>
+    </section>
+
+    <section class="vista" id="v-caja" role="tabpanel"></section>
+  </main>
+  <footer><span>Sin conexión a WhatsApp ni a internet: todo queda en este navegador.</span><button id="reset" type="button">Reiniciar demo</button></footer>
+</div>
+
+<script>
+"use strict";
+// ---------- datos de la agencia (ejemplo) ----------
+const AG = {
+  nombre: "Agencia Parque Leloir", direccion: "Av. Pres. Perón 8010, Ituzaingó",
+  horario: "lunes a viernes de 9 a 18 y sábados de 9 a 13",
+  seguimiento: "viacargo.com.ar/seguimiento-de-envio", cotizador: "viacargo.com.ar/cotizar-envio",
+  encargado: "Juani", umbral: 80000, // arriba de este monto el bot no da precio y le pasa el chat al encargado (se cambia en pantalla)
+};
+const ZONAS = { // tarifa base por bulto de hasta 1 kg + $/kg extra, todo (ejemplo)
+  AMBA: [6500, 900], Centro: [9800, 1100], Litoral: [10400, 1150], Cuyo: [12400, 1300], Norte: [13200, 1350], Patagonia: [15900, 1500],
+};
+// planilla del bot (ejemplo): peso aforado por bulto = alto × ancho × profundidad / AFORO; seguro sobre el valor declarado; recargo a domicilio
+const EXTRA = { aforo: 4000, seguro: 0.008, domicilio: 3500, origen: "Agencia Parque Leloir (Ituzaingó)" };
+const CIUDADES = {
+  "caba":"AMBA","capital":"AMBA","la plata":"AMBA","moron":"AMBA","quilmes":"AMBA","lanus":"AMBA","merlo":"AMBA","tigre":"AMBA","pilar":"AMBA","lujan":"AMBA",
+  "cordoba":"Centro","rosario":"Centro","santa fe":"Centro","rio cuarto":"Centro","villa maria":"Centro","mar del plata":"Centro","bahia blanca":"Centro",
+  "parana":"Litoral","corrientes":"Litoral","posadas":"Litoral","resistencia":"Litoral","concordia":"Litoral",
+  "mendoza":"Cuyo","san juan":"Cuyo","san luis":"Cuyo","san rafael":"Cuyo",
+  "tucuman":"Norte","salta":"Norte","jujuy":"Norte","santiago del estero":"Norte","catamarca":"Norte","la rioja":"Norte",
+  "neuquen":"Patagonia","bariloche":"Patagonia","comodoro":"Patagonia","rio gallegos":"Patagonia","ushuaia":"Patagonia","trelew":"Patagonia","viedma":"Patagonia",
+};
+const MENU = "Contame qué necesitás o elegí un número:\n1 Cotizar un envío\n2 Dónde está mi envío\n3 Horarios\n4 Retiro a domicilio\n5 Embalaje\n6 Formas de pago\n7 Reclamo\n8 Hablar con una persona";
+const ETIQ = {cotizar:"Cotización", seguimiento:"Seguimiento", horario:"Horario", retiro:"Retiro", embalaje:"Embalaje", pago:"Pago", reclamo:"Reclamo", humano:"Para atender", saludo:"Saludo"};
+const INTENTS = [ // orden = prioridad
+  ["humano", /\b(humano|persona|operador|encargad|hablar con|atiend[ae] alguien|alguien real)\b/],
+  ["reclamo", /\b(reclamo|roto|rota|dañad|danad|perdid|no lleg|nunca lleg|demora|tarda|queja|abierto)\b/],
+  ["seguimiento", /\b(donde esta|seguimiento|rastre|guia|llego|lleg[oó] mi|estado de mi|mi envio|mi paquete)\b|\b\d{12}\b/],
+  ["cotizar", /\b(cotiz\w*|cuanto sale|cuanto cuesta|cuanto me sale|precio|tarifa|mandar|enviar|envio a|despachar)\b/],
+  ["retiro", /\b(retir|pasan a buscar|buscan|a domicilio|domicilio|vienen a)\b/],
+  ["embalaje", /\b(embal|caja|envolver|cinta|fragil|frágil|proteger)\b/],
+  ["pago", /\b(pago|pagar|transferen|mercado ?pago|efectivo|tarjeta|cuotas|qr)\b/],
+  ["horario", /\b(horario|abren|cierran|atienden|abierto|sabado|domingo|feriado|hasta que hora|a que hora)\b/],
+  ["saludo", /^(hola|buen[oa]s|buen dia|que tal)\b/],
+];
+
+// ---------- estado ----------
+const CLAVE = "mostrador_demo_v2", CLAVE_CAJA = "mostrador_demo_caja", SESION = "mostrador_demo_sesion";
+let S;              // lo de todos: pedidos, chats y apuntes compartidos
+let U = "m1";       // quién está usando esta pestaña
+let P = null;       // lo privado de Juani (gastos y apuntes «solo para mí»): existe en la memoria solo mientras él está adentro
+let llave = null;   // sale del PIN y abre lo privado; se olvida al cambiar de usuario
+let sinGuardar = false;
+const norm = t => t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[¿?¡!.,;:]/g, " ").replace(/\s+/g, " ").trim();
+const pesos = n => "$ " + Math.round(n).toLocaleString("es-AR");
+const hhmm = d => new Date(d).toLocaleTimeString("es-AR", {hour:"2-digit", minute:"2-digit", hourCycle:"h23"}); // 18:40, como se usa en el mostrador
+const diaStr = (n = 0) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toLocaleDateString("sv"); };
+const hoyStr = () => diaStr(0);
+const ESTADOS = ["Nuevo","A cotizar","Cotizado","Despachado"];
+function avisar(t){ const a = document.getElementById("aviso"); a.textContent = t; a.hidden = !t; }
+function noGuarda(){ sinGuardar = true; avisar("Este navegador no está guardando: lo que cargues se pierde al cerrar la ventana. Anotalo también en otro lado."); }
+function guardar(){ try { localStorage.setItem(CLAVE, JSON.stringify(S)); if (sinGuardar) { sinGuardar = false; avisar(""); } } catch(e) { noGuarda(); } }
+// antes de cada cambio se toma lo último guardado: con dos pestañas abiertas, ninguna pisa a la otra ni repite un número
+function traer(){ if (sinGuardar) return; try { const x = JSON.parse(localStorage.getItem(CLAVE)); if (x && x.pedidos) S = x; } catch(e) {} }
+// lo privado se guarda cifrado con el PIN (PBKDF2 + AES-GCM): sin el PIN, en el navegador solo se ven letras sueltas
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u))), deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function llaveDe(pin, sal){
+  const m = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt:sal, iterations:210000}, m, {name:"AES-GCM", length:256}, true, ["encrypt", "decrypt"]);
+}
+const blobCaja = () => { try { return JSON.parse(localStorage.getItem(CLAVE_CAJA)); } catch(e) { return null; } };
+async function abrirCaja(k){ const c = blobCaja(); return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM", iv:deB64(c.iv)}, k, deB64(c.d)))); }
+async function cerrarCaja(k, datos, sal){
+  const iv = crypto.getRandomValues(new Uint8Array(12)), d = await crypto.subtle.encrypt({name:"AES-GCM", iv}, k, new TextEncoder().encode(JSON.stringify(datos)));
+  try { localStorage.setItem(CLAVE_CAJA, JSON.stringify({sal, iv:b64(iv), d:b64(d)})); } catch(e) { noGuarda(); }
+}
+// los cambios en lo privado van de a uno: leer lo último, cambiar, guardar
+let cola = Promise.resolve();
+const enCaja = fn => cola = cola.then(async () => {
+  if (!P || !llave) return; const k = llave;
+  if (!sinGuardar) try { P = await abrirCaja(k); } catch(e) {}
+  if (llave !== k) { P = null; return; } // salió mientras tanto
+  if (fn() !== false) await cerrarCaja(k, P, blobCaja()?.sal);
+}).catch(() => noGuarda());
+function sesion(u, k){ U = u; try { sessionStorage.setItem(SESION, JSON.stringify(k ? {u, k} : {u})); } catch(e) {} }
+async function entrarEncargado(pin){
+  const c = blobCaja(), sal = c ? deB64(c.sal) : crypto.getRandomValues(new Uint8Array(16)), k = await llaveDe(pin, sal);
+  if (c) { try { P = await abrirCaja(k); } catch(e) { return false; } }
+  else { if (pin !== PIN_DEMO) return false; P = {gastos:[], apuntes:[]}; await cerrarCaja(k, P, b64(sal)); avisar("No encontré la caja guardada en este navegador: arranca vacía."); }
+  llave = k; sesion("juani", b64(await crypto.subtle.exportKey("raw", k))); return true;
+}
+function salirA(u){ P = null; llave = null; sesion(u); }
+function semilla(){
+  const d = hoyStr(), ay = diaStr(-1), t = h => `${d}T${h}:00`;
+  const p = (id, h, cli, dest, bul, kg, pre, est, cob, medio, orig, dia) => ({id, fecha:dia ? `${dia}T${h}:00` : t(h), cli, tel:"", dest, bul, kg, mod:"En agencia", pre, est, cob, medio, orig});
+  return {
+    n: 10, chat: [], ctx: {}, fallos: 0, actual: null,
+    // lo que hoy va al grupo de WhatsApp «Apuntes»: anotado ayer para hoy, y lo de hoy para mañana (ejemplo)
+    apuntes: [
+      {id:1, txt:"Llamar a Taller Norte por la cotización del pedido #9", para:d, de:"juani", h:`${ay}T18:40:00`},
+      {id:2, txt:"Reponer cajas medianas: quedan 4", para:d, de:"m1", h:`${ay}T18:05:00`},
+      {id:3, txt:"Retiro a domicilio de Caro a las 15 h", para:d, de:"m2", h:`${ay}T17:50:00`, hecho:{por:"m2", h:t("10:40")}},
+      {id:5, txt:"Avisar a Lu Cosmética que su envío sale el jueves", para:diaStr(1), de:"m1", h:t("11:05")},
+    ],
+    pedidos: [
+      p(7,"10:20","Vivero La Huerta (ejemplo)","Bahía Blanca",2,15,36800,"Despachado","Cobrado","Efectivo","Mostrador",ay),
+      p(8,"14:05","Ana Deco (ejemplo)","Mar del Plata",1,3,14200,"Despachado","Cobrado","Transferencia","WhatsApp (bot)",ay),
+      {...p(9,"17:40","Taller Norte (ejemplo)","Tucumán",3,22,0,"A cotizar","Pendiente","","Planilla (bot) → Juani",ay), mod:"A domicilio",
+        med:"60×40×40 cm", val:450000, pago:"En destino", kgc:72, nota:"60×40×40 cm, peso cobrable 72 kg (por volumen), valor declarado $ 450.000, pago en destino"},
+      p(1,"09:12","Gaby Tienda (ejemplo)","Córdoba",3,9,24000,"Despachado","Cobrado","Transferencia","WhatsApp (bot)"),
+      p(2,"09:40","Kiosco El Sol (ejemplo)","Rosario",1,2,10900,"Despachado","Cobrado","Efectivo","Mostrador"),
+      p(3,"10:05","Lu Cosmética (ejemplo)","Mendoza",2,5,31200,"Nuevo","Pendiente","","WhatsApp (bot)"),
+      p(4,"10:48","Mecánica Ruta 7 (ejemplo)","Neuquén",1,14,35400,"Nuevo","Cobrado","Mercado Pago","Mostrador"),
+      p(5,"11:30","Don Carlos (ejemplo)","Salta",2,6,33100,"Cotizado","Pendiente","","WhatsApp (bot)"),
+      p(6,"12:15","Pato Envíos (ejemplo)","La Plata",4,12,34900,"Despachado","Cobrado","Transferencia","WhatsApp (bot)"),
+    ],
+    chats: [
+      {id:"a", nom:"Marta G. (ejemplo)", et:"Seguimiento", bot:true, ult:"El envío está en la agencia de destino, listo para retirar con DNI.", h:t("08:51")},
+      {id:"b", nom:"Ropa Mía Store (ejemplo)", et:"Cotización", bot:true, ult:"Tu envío a Tucumán, 2 bultos de 4 kg: $ 29.100 (ejemplo). ¿Lo registro?", h:t("09:27")},
+      {id:"c", nom:"Jorge M. (ejemplo)", et:"Para atender", bot:false, ult:"Quiero hablar con el encargado por una factura.", h:t("10:02")},
+      {id:"d", nom:"Sofi (ejemplo)", et:"Horario", bot:true, ult:"Atendemos lunes a viernes de 9 a 18 y sábados de 9 a 13.", h:t("10:33")},
+      {id:"e", nom:"Martín P. (ejemplo)", et:"Reclamo", bot:false, ult:"Reclamo cargado con la guía 4021…: lo revisa el mostrador hoy.", h:t("11:10")},
+      {id:"f", nom:"Caro (ejemplo)", et:"Retiro", bot:true, ult:"Pasamos a buscar de lunes a viernes por la tarde (ejemplo).", h:t("11:44")},
+    ],
+  };
+}
+const semillaPrivada = () => ({
+  gastos: [
+    {id:1, fecha:hoyStr() + "T09:30:00", concepto:"Cinta y film (ejemplo)", monto:6500, medio:"Efectivo", por:"juani"},
+    {id:2, fecha:hoyStr() + "T12:40:00", concepto:"Flete a la terminal (ejemplo)", monto:12000, medio:"Transferencia", por:"juani"},
+  ],
+  apuntes: [{id:1, txt:"Revisar el arqueo de caja del viernes", para:hoyStr(), de:"juani", h:diaStr(-1) + "T19:10:00", priv:true}],
+});
+let primeraVez = false;
+function cargar(){
+  let crudo = null; try { crudo = localStorage.getItem(CLAVE); } catch(e) {}
+  try { S = JSON.parse(crudo); } catch(e) { S = null; }
+  if (!S || !S.pedidos) {
+    S = semilla();
+    if (crudo === null) primeraVez = true;
+    else { try { localStorage.setItem(CLAVE + "_rota_" + Date.now(), crudo); } catch(e) {} avisar("Lo guardado estaba dañado: aparté una copia en este navegador y arranqué con los datos de ejemplo."); }
+  }
+  if (S.apuntes === undefined) S.apuntes = semilla().apuntes; // demos guardadas antes del 02/12
+}
+// la primera vez la demo abre como Juani, para ver todo; después cada pestaña nueva abre como mostrador y la caja pide el PIN
+async function abrirSesion(){
+  let ses = null; try { ses = JSON.parse(sessionStorage.getItem(SESION)); } catch(e) {}
+  if (!window.crypto?.subtle) { if (primeraVez) { U = "juani"; P = semillaPrivada(); } noGuarda(); return; }
+  if (primeraVez || S.gastos) { // S.gastos: guardado por la versión anterior, con la caja a la vista
+    const priv = S.gastos ? {gastos:S.gastos, apuntes:S.apuntes.filter(a => a.priv)} : semillaPrivada();
+    const sal = crypto.getRandomValues(new Uint8Array(16)), k = await llaveDe(PIN_DEMO, sal);
+    await cerrarCaja(k, priv, b64(sal));
+    S.apuntes = S.apuntes.filter(a => !a.priv); delete S.gastos; delete S.usuario; guardar();
+    if (primeraVez && (!ses || ses.u === "juani")) { P = priv; llave = k; return sesion("juani", b64(await crypto.subtle.exportKey("raw", k))); }
+  }
+  if (ses?.u === "juani" && ses.k) try {
+    const k = await crypto.subtle.importKey("raw", deB64(ses.k), "AES-GCM", true, ["encrypt", "decrypt"]); P = await abrirCaja(k); llave = k; U = "juani"; return;
+  } catch(e) {}
+  salirA(ses?.u === "m2" ? "m2" : "m1");
+}
+
+// ---------- usuarios (02/12) ----------
+// En la demo el PIN es de ejemplo y todo vive en este navegador: lo privado va cifrado, pero un PIN de 4 números se puede
+// adivinar probando. En la versión real cada uno entra con usuario y clave validados en el servidor, y la caja ni se manda
+// al celu de un usuario de mostrador.
+const USUARIOS = [
+  {id:"juani", nom:"Juani", rol:"encargado", ve:"Ve todo: caja, gastos y apuntes privados"},
+  {id:"m1", nom:"Mostrador 1 (ejemplo)", rol:"mostrador", ve:"Ve pedidos y apuntes; la caja no"},
+  {id:"m2", nom:"Mostrador 2 (ejemplo)", rol:"mostrador", ve:"Ve pedidos y apuntes; la caja no"},
+];
+const PIN_DEMO = "1234";
+const yo = () => USUARIOS.find(u => u.id === U) || USUARIOS[1];
+const esEnc = () => yo().rol === "encargado" && !!P; // sin lo privado abierto con el PIN no hay caja, diga lo que diga el usuario
+const nomDe = id => (USUARIOS.find(u => u.id === id) || {nom:String(id)}).nom.replace(" (ejemplo)", "");
+const suma = (xs, f) => xs.reduce((a, x) => a + (+f(x) || 0), 0);
+const sigId = xs => xs.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+function ir(v){
+  document.querySelectorAll("nav button[data-v]").forEach(x => x.setAttribute("aria-selected", x.dataset.v === v));
+  document.querySelectorAll(".vista").forEach(s => s.classList.toggle("on", s.id === "v-" + v));
+  if (v === "ini") pintarMosaicos(); else if (v === "caja") pintarCaja(); else if (v === "apu") pintarApuntes(); // cobros y apuntes pudieron cambiar en otra pestaña
+}
+// lo privado del encargado se agrega o se saca del DOM según quién entró (no se esconde con CSS)
+function aplicarRol(){
+  const enc = esEnc();
+  document.getElementById("usr").value = U;
+  document.getElementById("reset").hidden = !enc; // reiniciar borra todo: solo el encargado
+  document.getElementById("rol").textContent = yo().ve;
+  let tc = document.getElementById("t-caja");
+  if (enc && !tc) {
+    tc = document.createElement("button"); tc.id = "t-caja"; tc.textContent = "Caja"; tc.dataset.v = "caja";
+    tc.setAttribute("role", "tab"); tc.setAttribute("aria-selected", "false"); document.querySelector("nav").appendChild(tc);
+    document.getElementById("v-caja").setAttribute("aria-labelledby", "t-caja");
+  }
+  if (!enc && tc) { if (tc.getAttribute("aria-selected") === "true") ir("ini"); tc.remove(); }
+  document.getElementById("umbral-slot").innerHTML = enc ? `<div class="umbral"><label for="umbral">Envíos de más de $</label><input id="umbral" type="number" min="0" step="5000" inputmode="numeric" value="${umbral()}"><span>los cotiza <b>${esc(AG.encargado)}</b> en persona</span></div>` : "";
+  let b = document.getElementById("csv");
+  if (enc && !b) {
+    b = document.createElement("button"); b.id = "csv"; b.type = "button"; b.className = "btn claro"; b.textContent = "Bajar CSV";
+    b.addEventListener("click", csv); document.getElementById("acc-ped").appendChild(b);
+    // dentro del visor de claude.ai las descargas no salen (02/12): ahí se oculta; local y en la versión real anda
+    try { if (window.self !== window.top) b.hidden = true; } catch(_) { b.hidden = true; }
+  }
+  if (!enc && b) b.remove();
+  document.getElementById("apu-priv-slot").innerHTML = enc ? `<label class="priv"><input type="checkbox" id="apu-priv"> Solo para mí</label>` : "";
+  pintarPedidos(); pintarApuntes(); pintarCaja(); pintarMosaicos();
+}
+
+// ---------- mosaicos (15/12) ----------
+// Los de afuera son links comunes: abren el sitio original en otra ventana y cada uno entra ahí con su usuario.
+const ICO = {
+  sts:'<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/>',
+  wa:'<path d="M4 20l1.3-4A8 8 0 1 1 8.2 19z"/><path d="M8.5 10.5h7M8.5 13.5h4.5"/>',
+  mp:'<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6.5 12h.01M17.5 12h.01"/>',
+  seg:'<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  cot:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7h7M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/>',
+  ped:'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M8.5 10h7M8.5 14h7M8.5 18h4"/>',
+  apu:'<path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6.5h8M12 12.5h8M12 18.5h8"/>',
+  caja:'<rect x="3" y="10" width="18" height="10" rx="2"/><path d="M6 10V5h12v5M9 15h6"/>',
+};
+const AFUERA = [
+  ["sts", "STS", "Admisión, entrega y artículos", "https://stsviacargo.alertran.net/tpv/login.seam"],
+  ["wa", "WhatsApp", "Tus chats", "https://web.whatsapp.com/"],
+  ["mp", "Mercado Pago", "Cobros", "https://www.mercadopago.com.ar/"],
+  ["seg", "Seguimiento", "Dónde está un envío", "https://viacargo.com.ar/seguimiento-de-envio/"],
+  ["cot", "Cotizador", "Cuánto sale un envío", "https://viacargo.com.ar/cotizar-envio/"],
+];
+function pintarMosaicos(){
+  const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICO[k]}</svg>`;
+  const nuevos = S.pedidos.filter(p => p.est === "Nuevo" || p.est === "Cotizado").length;
+  const A = Object.fromEntries(AFUERA.map(x => [x[0], x]));
+  const fuera = k => { const [, n, d, u] = A[k]; return `<a class="hx${k === "sts" ? " sts" : ""}" href="${u}" target="_blank" rel="noopener noreferrer"><span class="in">${ico(k)}<b>${n}</b><small>${d}</small></span></a>`; };
+  const dentro = (k, n, d) => `<button type="button" class="hx int" data-ir="${k}"><span class="in">${ico(k)}<b>${n}</b><small>${d}</small></span></button>`;
+  const filas = [
+    [fuera("wa"), fuera("mp")],
+    [fuera("seg"), fuera("sts"), fuera("cot")],
+    [dentro("ped", "Pedidos", `${nuevos} abiertos`), dentro("apu", "Apuntes", `${pendHoy()} para hoy`)],
+  ];
+  if (esEnc()) filas.push([dentro("caja", "Caja", "Solo vos")]); // al mostrador ni se le dibuja
+  document.getElementById("v-ini").innerHTML = `<div class="mos-wrap">
+    <h2>Tu mostrador</h2><p>Tocás un hexágono y se abre.</p>
+    <div class="panal">${filas.map(f => `<div class="fila">${f.join("")}</div>`).join("")}</div>
+    <p class="ley"><span><i></i>Tu sistema, en otra ventana</span><span><i class="c"></i>Queda acá adentro</span></p>
+    <ol class="pasos"><li>Cargás el envío en Pedidos, desde el celu o la compu.</li><li>En la compu tocás «Copiar para STS» en ese pedido.</li><li>Abrís STS, pasás los datos e imprimís la etiqueta.</li></ol></div>`;
+}
+
+// ---------- apuntes: el grupo de WhatsApp, adentro (02/12) ----------
+const fechaLarga = d => { const x = new Date(d + "T12:00:00"); return x.toLocaleDateString("es-AR", {weekday:"long"}) + ` ${x.getDate()}/${x.getMonth() + 1}`; };
+function cuando(iso){
+  const d = diaDe({fecha:iso});
+  return d === hoyStr() ? hhmm(iso) : d === diaStr(-1) ? "ayer " + hhmm(iso) : new Date(iso).toLocaleDateString("es-AR", {day:"2-digit", month:"2-digit"});
+}
+const apuntesVisibles = () => [...S.apuntes, ...(esEnc() ? P.apuntes : [])];
+const pendHoy = () => apuntesVisibles().filter(a => a.para <= hoyStr() && !a.hecho).length;
+function pintarApuntes(){
+  const hoy = hoyStr(), man = diaStr(1), ver = apuntesVisibles();
+  const item = a => `<li class="${a.hecho ? "hecho" : ""}"><input type="checkbox" id="apu-${a.priv ? "p" : ""}${a.id}" data-a="${a.priv ? "p" : ""}${a.id}"${a.hecho ? " checked" : ""}>
+    <label for="apu-${a.priv ? "p" : ""}${a.id}" class="txt">${esc(a.txt)}${a.priv ? '<span class="tag priv">Solo Juani</span>' : ""}${a.para < hoy && !a.hecho ? '<span class="tag atr">Atrasado</span>' : ""}</label>
+    <span class="meta">Anotó ${esc(nomDe(a.de))} · ${cuando(a.h)}${a.hecho ? ` · hecho por ${esc(nomDe(a.hecho.por))} a las ${hhmm(a.hecho.h)}` : ""}</span></li>`;
+  const grupo = (titulo, sub, xs, vacio) => `<section class="dia-apu"><h2>${titulo} <span>${sub}</span></h2><ul>${xs.map(item).join("") ||
+    `<li><span></span><span class="meta">${vacio}</span></li>`}</ul></section>`;
+  const deHoy = ver.filter(a => a.para <= hoy && (!a.hecho || diaDe({fecha:a.hecho.h}) === hoy)).sort((a, b) => !!a.hecho - !!b.hecho || a.para.localeCompare(b.para));
+  const deMan = ver.filter(a => a.para === man), luego = ver.filter(a => a.para > man);
+  document.getElementById("apu-listas").innerHTML =
+    grupo("Para hoy", `${fechaLarga(hoy)} · ${deHoy.filter(a => a.hecho).length} de ${deHoy.length} hechos`, deHoy, "Nada pendiente para hoy.") +
+    grupo("Para mañana", fechaLarga(man), deMan, "Todavía nada. Lo que anotes arriba cae acá.") +
+    (luego.length ? grupo("Más adelante", "", luego.sort((a, b) => a.para.localeCompare(b.para)), "") : "");
+}
+
+// ---------- caja: solo el encargado (02/12) ----------
+const MEDIOS = ["Efectivo", "Transferencia", "Mercado Pago"];
+const diaCobro = p => diaDe({fecha:p.cobEl || p.fecha}); // la plata entra el día que se cobra, no el día que se cargó el pedido
+const cobradosHoy = () => S.pedidos.filter(p => p.cob === "Cobrado" && p.est !== "Reclamo" && diaCobro(p) === hoyStr());
+function pintarCaja(){
+  const box = document.getElementById("v-caja");
+  if (!esEnc()) { box.innerHTML = ""; return; }
+  const hoy = hoyStr();
+  const cob = cobradosHoy();
+  const gs = P.gastos.filter(g => diaDe(g) === hoy);
+  const ing = suma(cob, p => p.pre), gas = suma(gs, g => g.monto);
+  const efe = suma(cob.filter(p => (p.medio || "Efectivo") === "Efectivo"), p => p.pre) - suma(gs.filter(g => g.medio === "Efectivo"), g => g.monto);
+  const porMedio = MEDIOS.map(m => `${m} ${pesos(suma(cob.filter(p => (p.medio || "Efectivo") === m), p => p.pre))}`).join(" · ");
+  const movs = [
+    ...cob.map(p => ({h:p.cobEl || p.fecha, c:`Pedido #${p.id} · ${p.cli}`, n:`${p.medio || "Efectivo"}${p.cobPor ? ` · cobró ${nomDe(p.cobPor)}` : ""}`, m:p.pre})),
+    ...gs.map(g => ({h:g.fecha, c:g.concepto, n:`${g.medio} · cargó ${nomDe(g.por)}`, m:-g.monto})),
+  ].sort((a, b) => new Date(a.h) - new Date(b.h));
+  box.innerHTML = `<p class="nota-demo">Esta pestaña la ve solo Juani. En la demo el PIN es de ejemplo y la caja queda cifrada en este navegador; en la versión real cada uno entra con su usuario y la caja vive en el servidor, así que nunca llega al celu de los chicos.</p>
+    <div class="kpis k4">
+      <div class="kpi tape"><b>${pesos(ing)}</b><span>cobrado hoy</span></div>
+      <div class="kpi"><b>${pesos(gas)}</b><span>gastos hoy</span></div>
+      <div class="kpi"><b>${pesos(ing - gas)}</b><span>neto del día</span></div>
+      <div class="kpi"><b>${pesos(efe)}</b><span>efectivo que tiene que haber</span></div>
+    </div>
+    <div class="caja-grid">
+      <div class="panel"><h2>Movimientos de hoy</h2><p class="nota" style="margin:0 0 6px">${porMedio}</p>
+        <div class="tabla-scroll"><table class="mov"><thead><tr><th>Hora</th><th>Concepto</th><th class="num">Monto</th></tr></thead><tbody>
+        ${movs.map(x => `<tr><td>${hhmm(x.h)}</td><td>${esc(x.c)}<span class="nota">${esc(x.n)}</span></td><td class="num ${x.m < 0 ? "pend" : "cobrado"}">${x.m < 0 ? "− " : "+ "}${pesos(Math.abs(x.m))}</td></tr>`).join("") ||
+          `<tr><td colspan="3">Sin movimientos hoy.</td></tr>`}
+        </tbody></table></div></div>
+      <form class="panel" id="f-gasto" autocomplete="off"><h2>Cargar gasto</h2>
+        <label for="g-con">Concepto</label><input id="g-con" required placeholder="Ej: cinta de embalar">
+        <div class="dos"><div><label for="g-mon">Monto $</label><input id="g-mon" type="number" min="1" step="any" required inputmode="decimal"></div>
+        <div><label for="g-med">Medio</label><select id="g-med">${MEDIOS.map(m => `<option>${m}</option>`).join("")}</select></div></div>
+        <p class="dup" id="g-dup" role="alert"></p>
+        <button class="btn" style="width:100%;margin-top:10px">Guardar gasto</button></form>
+    </div>`;
+}
+
+// ---------- bot por reglas ----------
+function zonaDe(txt){ for (const c of Object.keys(CIUDADES).sort((a,b)=>b.length-a.length)) if (txt.includes(c)) return [c, CIUDADES[c]]; return null; }
+const titulo = c => c.replace(/\b\w/g, l => l.toUpperCase()).replace("Cordoba","Córdoba").replace("Neuquen","Neuquén").replace("Tucuman","Tucumán").replace("Parana","Paraná").replace("Bahia","Bahía").replace("Rio","Río");
+function precio(zona, kg, bul){ const [base, extra] = ZONAS[zona]; const porBulto = kg / bul; return bul * (base + Math.max(0, Math.ceil(porBulto) - 1) * extra); }
+let derivado = false; // la cotización pasó al encargado: responder() no la vuelve a marcar como del bot
+const umbral = () => (S && S.umbral > 0 ? S.umbral : AG.umbral);
+function cotizar(txt){
+  const c = S.ctx;
+  const z = zonaDe(txt); if (z) { c.ciudad = z[0]; c.zona = z[1]; }
+  const kg = txt.match(/(\d+(?:[.,]\d+)?)\s*(kg|kilo|k\b)/); if (kg) c.kg = parseFloat(kg[1].replace(",", "."));
+  const bu = txt.match(/(\d+)\s*(bulto|caja|paquete)/); if (bu) c.bul = +bu[1];
+  // sin destino y peso en el mensaje, o arriba del tope: el bot manda la planilla con lo que ya entendió
+  const planilla = intro => { S.planilla = {dest: c.ciudad ? titulo(c.ciudad) : "", bul: c.bul || 1, kg: c.kg || ""}; S.ctx = {}; return intro; };
+  if (!c.ciudad || !c.kg) return planilla("Para cotizarte bien, completá esta planilla (un minuto) y te paso el precio al toque 👇");
+  c.bul = c.bul || 1;
+  c.precio = precio(c.zona, c.kg, c.bul);
+  if (c.precio > umbral()) return planilla(`Por el volumen, el precio te lo pasa ${AG.encargado}: puede haber un mejor precio para vos. Completá esta planilla y le llega todo servido 👇`);
+  c.esperando = "confirmar";
+  return `Tu envío a ${titulo(c.ciudad)}, ${c.bul} bulto${c.bul > 1 ? "s" : ""} de ${c.kg} kg en total: ${pesos(c.precio)}.\nLo traés a ${AG.direccion}, ${AG.horario}.\n¿Te lo dejo registrado? Respondé «sí» y decime tu nombre.`;
+}
+// la planilla que completa el cliente: hasta el tope la cotiza el bot; si no, le llega al encargado con todo servido
+function planillaEnviada(i, d){
+  const m = S.chat[i]; if (!m || m.done) return;
+  const bul = Math.max(1, +d.bul || 1), kg = Math.max(0.1, +String(d.kg).replace(",", ".") || 0);
+  const [al, an, pr] = [d.al, d.an, d.pr].map(v => Math.max(0, +v || 0));
+  const val = Math.max(0, +d.val || 0), dom = d.ent === "A domicilio";
+  const aforo = Math.round(bul * al * an * pr / EXTRA.aforo * 10) / 10, kgc = Math.max(kg, aforo);
+  const z = zonaDe(norm(d.dest)), nom = (d.nom || "").trim() || "Cliente del chat";
+  const med = al && an && pr ? `${al}×${an}×${pr} cm` : "sin medidas";
+  const resumen = `${d.dest} · ${bul} bulto${bul > 1 ? "s" : ""} · ${kg} kg · ${med} · valor ${pesos(val)} · ${d.ent} · pago en ${d.pago === "En destino" ? "destino" : "origen"}`;
+  m.done = resumen;
+  S.chat.push({r:"c", t:`📋 Planilla: ${resumen}`, h:new Date().toISOString()});
+  const base = {cli:nom + " (planilla)", tel:d.tel || "", dest:z ? titulo(z[0]) : d.dest, bul, kg, mod:dom ? "A domicilio" : "En agencia",
+    med, val, pago:d.pago, kgc, nota:`${med}, peso cobrable ${kgc} kg${aforo > kg ? " (por volumen)" : ""}, valor declarado ${pesos(val)}, pago en ${d.pago === "En destino" ? "destino" : "origen"}`};
+  const pre = z ? Math.round(precio(z[1], kgc, bul) + val * EXTRA.seguro + (dom ? EXTRA.domicilio : 0)) : 0;
+  let r;
+  if (z && pre <= umbral()) {
+    const ped = nuevoPedido({...base, pre, est:"Cotizado", orig:"Planilla (bot)"});
+    marcar("Cotización", true, `Planilla cotizada por el bot: ${pesos(pre)}. Pedido #${ped.id}`);
+    r = `Listo, ${nom}: tu envío a ${base.dest} sale ${pesos(pre)} (ejemplo)${aforo > kg ? `, cobrado por volumen (${kgc} kg)` : ""}, con seguro${dom ? " y entrega a domicilio" : ""}.\nQuedó registrado como pedido #${ped.id}: lo traés a ${AG.direccion}, ${AG.horario}.`;
+  } else {
+    const ped = nuevoPedido({...base, pre:0, est:"A cotizar", orig:"Planilla (bot) → " + AG.encargado});
+    marcar("Cotiza " + AG.encargado, false, `Planilla completa: ${resumen}. Pedido #${ped.id}`);
+    r = `Gracias, ${nom}. ${AG.encargado} ya tiene todos los datos (pedido #${ped.id}) y te pasa el precio por acá${z ? ": por el volumen puede haber un mejor precio para vos" : ""}.`;
+  }
+  S.chat.push({r:"b", t:r, h:new Date().toISOString()});
+  guardar(); pintarChat(); pintarPedidos();
+}
+function formPlanilla(m, i){
+  if (m.done) return `<div class="planilla lista"><h3>📋 Planilla para cotizar · enviada ✓</h3></div>`;
+  const p = m.pre || {}, v = x => esc(x ?? "");
+  return `<form class="planilla" data-i="${i}" aria-label="Planilla para cotizar">
+    <h3>Planilla para cotizar</h3><p>Sale de ${esc(EXTRA.origen)}</p>
+    <label>Destino (localidad o CP)<input name="dest" required value="${v(p.dest)}" placeholder="Ej: Neuquén"></label>
+    <div class="tres dos"><label>Bultos<input name="bul" type="number" min="1" max="999" required value="${v(p.bul)}"></label>
+    <label>Peso total kg<input name="kg" type="number" min="0.1" step="0.1" required value="${v(p.kg)}"></label></div>
+    <div class="tres"><label>Alto cm<input name="al" type="number" min="1" required></label>
+    <label>Ancho cm<input name="an" type="number" min="1" required></label>
+    <label>Prof. cm<input name="pr" type="number" min="1" required></label></div>
+    <label>Valor declarado $<input name="val" type="number" min="0" step="1000" required placeholder="100000"></label>
+    <div class="tres dos"><label>Entrega<select name="ent"><option>En agencia</option><option>A domicilio</option></select></label>
+    <label>Paga<select name="pago"><option>En origen</option><option>En destino</option></select></label></div>
+    <label>Tu nombre<input name="nom" required autocomplete="name"></label>
+    <button type="submit">Enviar planilla</button></form>`;
+}
+function seguimiento(txt){
+  const g = txt.match(/\b\d{12}\b/);
+  if (!g) { const otro = txt.match(/\b\d{6,15}\b/); S.ctx.esperando = "guia";
+    return otro ? `El número de guía tiene 12 dígitos y ese tiene ${otro[0].length}. ¿Me lo pasás de nuevo?` : "Pasame el número de guía (12 dígitos) y te digo dónde está."; }
+  const est = ["en la agencia de origen, sale en el próximo viaje", "en viaje a destino", "en la agencia de destino, listo para retirar con DNI", "entregado"];
+  const i = [...g[0]].reduce((a, d) => a + +d, 0) % 4;
+  return `Guía ${g[0]}: el envío está ${est[i]} (ejemplo).\nLo podés ver las 24 h en ${AG.seguimiento}`;
+}
+function responder(texto){
+  const txt = norm(texto), c = S.ctx;
+  let intent = null;
+  const num = txt.match(/^([1-8])$/); if (num) intent = ["cotizar","seguimiento","horario","retiro","embalaje","pago","reclamo","humano"][+num[1] - 1];
+  if (!intent && c.esperando === "confirmar") {
+    if (/^(si|dale|ok|listo|perfecto|de una)\b/.test(txt)) {
+      const nombre = texto.replace(/^\s*(s[ií]|dale|ok|listo|perfecto|de una)[\s,.!]*/i, "").replace(/^(soy|me llamo)\s+/i, "").trim() || "Cliente del chat";
+      const ped = nuevoPedido({cli:nombre + " (chat)", dest:titulo(c.ciudad), bul:c.bul, kg:c.kg, pre:c.precio, est:"Cotizado", orig:"WhatsApp (bot)"});
+      S.ctx = {}; marcar("Cotización", true, `Pedido #${ped.id} registrado`);
+      return `Listo, ${nombre}: quedó registrado como pedido #${ped.id}. Cuando lo traigas, en el mostrador ya tienen tus datos. ¡Gracias!`;
+    }
+    if (/^(no|nah|despues)\b/.test(txt)) { S.ctx = {}; return "Dale, cuando quieras me escribís. ¡Saludos!"; }
+  }
+  if (!intent && c.esperando === "guia" && /\d{6,}/.test(txt)) intent = "seguimiento";
+  if (!intent && c.esperando === "reclamo") { S.ctx = {}; S.fallos = 0;
+    nuevoPedido({cli:"Reclamo del chat", dest:"—", bul:0, kg:0, pre:0, est:"Reclamo", orig:"WhatsApp (bot)", nota:texto});
+    marcar("Reclamo", false, texto);
+    return "Gracias. Cargué el reclamo con esos datos y lo revisa una persona del mostrador hoy. Te escribimos por acá."; }
+  if (!intent) for (const [k, re] of INTENTS) if (re.test(txt)) { intent = k; break; }
+  if (!intent && c.intent === "cotizar" && (zonaDe(txt) || /\d/.test(txt))) intent = "cotizar";
+  if (!intent) {
+    S.fallos++;
+    if (S.fallos >= 2) { S.fallos = 0; marcar("Para atender", false, texto); return "No te quiero hacer perder tiempo: ya le pasé tu mensaje a una persona del mostrador y te responde por acá."; }
+    return "No te entendí bien. " + MENU;
+  }
+  S.fallos = 0; c.intent = intent;
+  let r;
+  switch (intent) {
+    case "saludo": r = `¡Hola! Gracias por escribir a ${AG.nombre} 📦\n` + MENU; break;
+    case "cotizar": r = cotizar(txt); break;
+    case "seguimiento": r = seguimiento(txt); break;
+    case "horario": r = `Atendemos ${AG.horario}. Domingos y feriados, cerrado.\n📍 ${AG.direccion}`; break;
+    case "retiro": r = "Sí, pasamos a buscar (ejemplo): de lunes a viernes de 14 a 18 en Ituzaingó, Castelar y Morón, con un recargo de $ 2.500 (ejemplo).\nPasame dirección, cantidad de bultos y peso, y te confirmo el día."; break;
+    case "embalaje": r = "El paquete tiene que ir cerrado en caja firme, con cinta en todas las uniones y el destinatario escrito afuera. Si es frágil avisanos y lo marcamos. En la agencia vendemos cajas desde $ 1.800 (ejemplo)."; break;
+    case "pago": r = "Podés pagar en efectivo, transferencia o Mercado Pago (QR en el mostrador) (ejemplo). También se puede enviar con pago en destino."; break;
+    case "reclamo": r = "Lamento el problema. Pasame en un solo mensaje: número de guía, qué pasó y una foto si la tenés. Lo carga el bot y lo revisa una persona hoy."; c.esperando = "reclamo"; break;
+    case "humano": marcar("Para atender", false, texto); r = "Te paso con una persona del mostrador: ya ve tu chat marcado como «Para atender» y te responde por acá."; break;
+  }
+  if (derivado) derivado = false;
+  else if (intent !== "humano" && intent !== "reclamo") marcar(ETIQ[intent], true, r.split("\n")[0]);
+  return r;
+}
+function marcar(et, bot, ult){
+  let ch = S.chats.find(x => x.id === "vivo");
+  if (!ch) { ch = {id:"vivo", nom:"Cliente nuevo (vos)"}; S.chats.unshift(ch); }
+  Object.assign(ch, {et, bot, ult, h:new Date().toISOString()});
+  S.chats = [ch, ...S.chats.filter(x => x !== ch)];
+}
+
+// ---------- pedidos ----------
+function nuevoPedido(o){
+  const ped = {id:S.n++, fecha:new Date().toISOString(), tel:"", mod:"En agencia", cob:"Pendiente", medio:"", ...o};
+  S.pedidos.push(ped); guardar(); pintarPedidos(); return ped;
+}
+let estPed = "Todos";
+const diaDe = p => new Date(p.fecha).toLocaleDateString("sv");
+function pintarPedidos(){
+  const f = document.getElementById("filtro-ped").value, hoy = hoyStr(), inD = document.getElementById("dia-ped");
+  if (!inD.value) inD.value = hoy;
+  const dia = inD.value;
+  const deHoy = S.pedidos.filter(p => diaDe(p) === hoy && p.est !== "Reclamo");
+  const base = S.pedidos.filter(p => f === "todos" || (f === "dia" ? diaDe(p) === dia : p.cob === "Pendiente" && p.est !== "Reclamo"));
+  const ets = ["Todos", ...ESTADOS, ...(base.some(p => p.est === "Reclamo") ? ["Reclamo"] : [])];
+  if (!ets.includes(estPed)) estPed = "Todos";
+  document.getElementById("estados-ped").innerHTML = ets.map(e => `<button type="button" aria-pressed="${e === estPed}" data-e="${esc(e)}">${esc(e)} (${e === "Todos" ? base.length : base.filter(p => p.est === e).length})</button>`).join("");
+  const lista = base.filter(p => estPed === "Todos" || p.est === estPed);
+  const cobrado = suma(cobradosHoy(), p => p.pre);
+  const pend = deHoy.filter(p => p.cob !== "Cobrado" && (p.est === "Nuevo" || p.est === "Despachado")).reduce((a,p) => a + p.pre, 0);
+  const porBot = S.chats.filter(c => c.bot).length, total = S.chats.length;
+  const atender = S.chats.filter(c => !c.bot).length;
+  // los usuarios de mostrador no reciben totales de plata (02/12, Juani: «que los demás no puedan acceder»)
+  const kp = document.getElementById("kpis"); kp.classList.toggle("k4", !esEnc());
+  kp.innerHTML = (esEnc() ? [
+    ["tape", pesos(cobrado), "cobrado hoy"],
+    ["", deHoy.length, "pedidos hoy"],
+    ["", pesos(pend), "sin cobrar hoy"],
+    ["", `${porBot} de ${total}`, "chats resueltos por el bot"],
+    ["", atender, "chats para atender"],
+  ] : [
+    ["tape", deHoy.length, "pedidos hoy"],
+    ["", deHoy.filter(p => p.est === "Nuevo" || p.est === "Cotizado").length, "para despachar"],
+    ["", atender, "chats para atender"],
+    ["", pendHoy(), "apuntes para hoy"],
+  ]).map(([c, v, l]) => `<div class="kpi ${c}"><b>${v}</b><span>${l}</span></div>`).join("");
+  const sel = (id, campo, ops, v) => `<select data-id="${id}" data-c="${campo}" aria-label="${campo}">${ops.map(o => `<option${o === v ? " selected" : ""}>${o}</option>`).join("")}</select>`;
+  document.getElementById("tb").innerHTML = lista.slice().reverse().map(p => `<tr>
+    <td>${p.id}</td><td data-l="Hora">${diaDe(p) === hoy ? hhmm(p.fecha) : new Date(p.fecha).toLocaleDateString("es-AR", {day:"2-digit", month:"2-digit"}) + " " + hhmm(p.fecha)}</td><td>${esc(p.cli)}</td><td>${esc(p.dest)}${p.med ? `<span class="nota">${esc(p.nota)}</span>` : ""}${p.est !== "Reclamo" && p.dest !== "—" ? `<button type="button" class="copiar-sps" data-sps="${p.id}">Copiar para STS</button>` : ""}</td><td data-l="Bultos">${p.bul || "—"}</td>
+    <td class="num" data-l="Precio">${p.pre ? pesos(p.pre) : p.est === "A cotizar" ? "Lo cotizás vos" : "—"}</td>
+    <td data-l="Estado">${sel(p.id, "est", [...ESTADOS, "Reclamo"], p.est)}</td>
+    <td data-l="Cobro">${p.est === "Reclamo" ? "—" : sel(p.id, "cob", ["Pendiente","Cobrado"], p.cob) + (p.cob === "Cobrado" ? " " + sel(p.id, "medio", ["Efectivo","Transferencia","Mercado Pago"], p.medio || "Efectivo") : "")}</td>
+    <td data-l="Origen">${esc(p.orig)}</td></tr>`).join("") || `<tr><td colspan="9">No hay pedidos con este filtro. Elegí otro día o estado, cargá uno a la izquierda o cotizá desde el chat.</td></tr>`;
+}
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function csv(){
+  const cols = ["id","fecha","cli","tel","dest","bul","kg","med","val","kgc","pago","mod","pre","est","cob","medio","cobEl","cobPor","orig","nota"];
+  const head = ["pedido","fecha","cliente","whatsapp","destino","bultos","kg","medidas_cm","valor_declarado_ars","kg_cobrable","pago","entrega","precio_ars","estado","cobro","medio","cobrado_el","cobrado_por","origen","nota"];
+  // lo que escribe un cliente no puede llegar a Excel como fórmula: se le antepone una comilla (los teléfonos quedan igual)
+  const q = v => { let s = String(v ?? ""); if (typeof v === "string" && /^[=+\-@\t\r]/.test(s) && !/^\+?[\d\s-]+$/.test(s)) s = "'" + s;
+    return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const txt = "﻿" + [head.join(","), ...S.pedidos.map(p => cols.map(c => q(p[c])).join(","))].join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([txt], {type:"text/csv;charset=utf-8"}));
+  a.download = `pedidos_${hoyStr()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ---------- chat UI ----------
+const SUG = ["Hola", "Quiero cotizar un envío", "¿Cuánto sale mandar 5 kg a Córdoba?", "¿Cuánto sale mandar 6 cajas, 90 kg en total, a Neuquén?", "¿Dónde está mi envío 402118775310?", "¿Abren el sábado?", "¿Pasan a buscar?", "Llegó roto el paquete", "Quiero hablar con alguien"];
+function pintarChat(){
+  const box = document.getElementById("msgs");
+  box.innerHTML = S.chat.map((m, i) => m.r === "f" ? formPlanilla(m, i) : m.r === "sys" ? `<div class="m sys">${esc(m.t)}</div>` : `<div class="m ${m.r}">${esc(m.t)}<span class="h">${hhmm(m.h)}${m.r === "b" ? " · bot" : ""}</span></div>`).join("");
+  box.scrollTop = box.scrollHeight;
+  pintarBandeja();
+}
+let filtro = "Todos";
+function pintarBandeja(){
+  const ets = ["Todos", "Para atender", ...new Set(S.chats.map(c => c.et).filter(e => e !== "Para atender"))];
+  document.getElementById("filtros").innerHTML = ets.map(e => `<button type="button" aria-pressed="${e === filtro}" data-f="${esc(e)}">${esc(e)}${e === "Para atender" ? ` (${S.chats.filter(c => !c.bot).length})` : ""}</button>`).join("");
+  const ls = S.chats.filter(c => filtro === "Todos" || c.et === filtro);
+  document.getElementById("lista-chats").innerHTML = ls.map(c => `<li><strong>${esc(c.nom)}</strong><span class="et ${c.bot ? "bot" : "humano"}">${c.bot ? "Bot" : "Persona"} · ${esc(c.et)}</span><small>${hhmm(c.h)} · ${esc(c.ult)}</small></li>`).join("") || "<li><small>Nada con esta etiqueta.</small></li>";
+}
+function enviar(t){
+  t = t.trim(); if (!t) return; traer();
+  S.chat.push({r:"c", t, h:new Date().toISOString()});
+  const r = responder(t);
+  S.chat.push({r:"b", t:r, h:new Date().toISOString()});
+  if (S.planilla) { S.chat.push({r:"f", pre:S.planilla, h:new Date().toISOString()}); delete S.planilla; }
+  guardar(); pintarChat(); pintarPedidos();
+}
+// datos de un pedido de planilla, listos para pegar en el sistema de la agencia
+function datosSPS(p){
+  return [`Origen: ${EXTRA.origen}`, `Destino: ${p.dest}`, `Bultos: ${p.bul}`, `Peso: ${p.kg || "—"} kg${p.kgc && p.kgc !== p.kg ? ` (cobrable ${p.kgc} kg)` : ""}`,
+    `Medidas: ${p.med || "—"}`, `Valor declarado: ${p.val ? pesos(p.val) : "—"}`, `Entrega: ${p.mod}`, `Pago: ${p.pago || "—"}`, `Cliente: ${p.cli}`, ...(p.pre ? [`Precio: ${pesos(p.pre)}`] : []), `Pedido #${p.id} · ${p.est}`].join("\n");
+}
+
+// ---------- arranque ----------
+// cargar dos veces lo mismo: la primera avisa y no guarda; si lo confirman, guarda
+let confirmar = "";
+const reciente = iso => Date.now() - new Date(iso) < 10 * 60e3;
+function repetido(id, ya, firma, texto){
+  const box = document.getElementById(id), frena = !!ya && confirmar !== firma;
+  confirmar = frena ? firma : ""; box.textContent = frena ? texto() : ""; return frena;
+}
+cargar();
+if (!S.chat.length) S.chat.push({r:"sys", t:"Simulador: escribí como un cliente. Nada sale a WhatsApp real.", h:new Date().toISOString()});
+document.getElementById("umbral-slot").addEventListener("change", e => { const inU = e.target; if (inU.id !== "umbral" || !esEnc()) return; traer();
+  S.umbral = Math.max(1000, +inU.value || AG.umbral); inU.value = S.umbral; guardar(); });
+const selU = document.getElementById("usr"), fPin = document.getElementById("f-pin");
+selU.innerHTML = USUARIOS.map(u => `<option value="${u.id}">${esc(u.nom)}${u.rol === "encargado" ? " · encargado" : ""}</option>`).join("");
+selU.addEventListener("change", () => {
+  const u = USUARIOS.find(x => x.id === selU.value);
+  document.getElementById("pin-err").textContent = "";
+  if (u.rol === "encargado" && !esEnc()) { fPin.hidden = false; document.getElementById("rol").textContent = "Para entrar como Juani, poné su PIN"; document.getElementById("pin").focus(); return; }
+  fPin.hidden = true; salirA(u.id); aplicarRol();
+});
+fPin.addEventListener("submit", async e => {
+  e.preventDefault(); const p = document.getElementById("pin");
+  if (!await entrarEncargado(p.value)) { document.getElementById("pin-err").textContent = "PIN incorrecto"; p.select(); return; }
+  p.value = ""; document.getElementById("pin-err").textContent = ""; fPin.hidden = true; aplicarRol();
+});
+document.querySelector("nav").addEventListener("click", e => { const b = e.target.closest("button[data-v]"); if (b) ir(b.dataset.v); });
+document.getElementById("v-ini").addEventListener("click", e => { const b = e.target.closest("[data-ir]"); if (b) { ir(b.dataset.ir); scrollTo(0, 0); } });
+document.getElementById("f-apu").addEventListener("submit", e => {
+  e.preventDefault(); const t = document.getElementById("apu-txt"), txt = t.value.trim(); if (!txt) return;
+  const pv = document.getElementById("apu-priv"), priv = !!(pv && pv.checked && esEnc()), para = diaStr(+document.getElementById("apu-para").value); traer();
+  const ya = apuntesVisibles().find(a => !a.hecho && a.para === para && norm(a.txt) === norm(txt));
+  if (repetido("apu-dup", ya, "apu|" + para + norm(txt), () => `Ya está anotado (${nomDe(ya.de)}). Si va dos veces, tocá Anotar de nuevo.`)) return;
+  const nuevo = xs => ({id:sigId(xs), txt, para, de:U, h:new Date().toISOString(), ...(priv ? {priv} : {})});
+  t.value = ""; if (pv) pv.checked = false; t.focus();
+  if (priv) return enCaja(() => { P.apuntes.push(nuevo(P.apuntes)); }).then(pintarApuntes);
+  S.apuntes.push(nuevo(S.apuntes)); guardar(); pintarApuntes(); pintarPedidos();
+});
+document.getElementById("apu-listas").addEventListener("change", e => {
+  const d = e.target.dataset.a, hecho = e.target.checked ? {por:U, h:new Date().toISOString()} : null; if (!d) return;
+  if (d[0] === "p") return enCaja(() => { const a = P.apuntes.find(x => "p" + x.id === d); if (a) a.hecho = hecho; }).then(() => { pintarApuntes(); pintarPedidos(); });
+  traer(); const a = S.apuntes.find(x => x.id === +d); if (!a) return pintarApuntes();
+  a.hecho = hecho;
+  guardar(); pintarApuntes(); pintarPedidos();
+});
+document.getElementById("v-caja").addEventListener("submit", e => {
+  if (e.target.id !== "f-gasto" || !esEnc()) return; e.preventDefault(); const v = id => document.getElementById(id).value;
+  const g = {fecha:new Date().toISOString(), concepto:v("g-con").trim(), monto:Math.max(0, +v("g-mon") || 0), medio:v("g-med"), por:U};
+  enCaja(() => {
+    const ya = P.gastos.find(x => reciente(x.fecha) && norm(x.concepto) === norm(g.concepto) && x.monto === g.monto && x.medio === g.medio);
+    if (repetido("g-dup", ya, "g|" + norm(g.concepto) + g.monto + g.medio, () => `Ya cargaste ese gasto a las ${hhmm(ya.fecha)}. Si es otro igual, tocá Guardar de nuevo.`)) return false;
+    P.gastos.push({id:sigId(P.gastos), ...g}); queueMicrotask(pintarCaja);
+  });
+});
+document.getElementById("sug").innerHTML = SUG.map(s => `<button type="button">${esc(s)}</button>`).join("");
+document.getElementById("sug").addEventListener("click", e => { if (e.target.tagName === "BUTTON") enviar(e.target.textContent); });
+document.getElementById("f-chat").addEventListener("submit", e => { e.preventDefault(); const i = document.getElementById("in-chat"); enviar(i.value); i.value = ""; i.focus(); });
+document.getElementById("filtros").addEventListener("click", e => { if (e.target.dataset.f) { filtro = e.target.dataset.f; pintarBandeja(); } });
+document.getElementById("tb").addEventListener("change", e => {
+  const s = e.target; if (!s.dataset.id) return;
+  traer(); const p = S.pedidos.find(x => x.id === +s.dataset.id); if (!p) return pintarPedidos(); p[s.dataset.c] = s.value;
+  if (s.dataset.c === "cob") { if (s.value === "Cobrado") { p.medio = p.medio || "Efectivo"; p.cobEl = new Date().toISOString(); p.cobPor = U; } else { delete p.cobEl; delete p.cobPor; } }
+  guardar(); pintarPedidos();
+});
+document.getElementById("filtro-ped").addEventListener("change", pintarPedidos);
+document.getElementById("dia-ped").addEventListener("change", e => { document.getElementById("filtro-ped").value = "dia"; pintarPedidos(); });
+document.getElementById("estados-ped").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { estPed = b.dataset.e; pintarPedidos(); } });
+document.getElementById("msgs").addEventListener("submit", e => {
+  const f = e.target; if (!f.classList.contains("planilla")) return;
+  e.preventDefault(); traer(); planillaEnviada(+f.dataset.i, Object.fromEntries(new FormData(f)));
+});
+document.getElementById("tb").addEventListener("click", e => {
+  const id = e.target.dataset.sps; if (!id) return;
+  const p = S.pedidos.find(x => x.id === +id), b = e.target;
+  const txt = datosSPS(p);
+  const ok = () => { b.textContent = "Copiado ✓"; setTimeout(() => b.textContent = "Copiar para STS", 1500); };
+  // si el navegador no deja usar el portapapeles (página embebida), copia con un textarea; si tampoco, muestra el texto para copiarlo a mano
+  const plan_b = () => {
+    const t = document.createElement("textarea"); t.value = txt; t.setAttribute("readonly", ""); t.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(t); t.select(); let hecho = false; try { hecho = document.execCommand("copy"); } catch(_) {}
+    t.remove(); if (hecho) return ok();
+    let caja = b.parentElement.querySelector(".sps-texto");
+    if (!caja) { caja = document.createElement("textarea"); caja.className = "sps-texto"; caja.readOnly = true; caja.rows = 6; caja.style.cssText = "display:block;width:100%;margin-top:6px;font:inherit;font-size:13px"; b.after(caja); }
+    caja.value = txt; caja.focus(); caja.select(); b.textContent = "Seleccioná y copiá";
+  };
+  try { navigator.clipboard.writeText(txt).then(ok, plan_b); } catch(err) { plan_b(); }
+});
+// medidas, valor y pago del pedido cargado a mano: los mismos datos que junta la planilla, para que STS no los vuelva a pedir
+const extrasPed = () => { const n = id => Math.max(0, +document.getElementById(id).value || 0), bul = n("p-bul") || 1, kg = n("p-kg"), [al, an, pr] = ["p-al", "p-an", "p-pr"].map(n);
+  const aforo = Math.round(bul * al * an * pr / EXTRA.aforo * 10) / 10;
+  return {med:al && an && pr ? `${al}×${an}×${pr} cm` : "", val:n("p-val"), pago:document.getElementById("p-pago").value, kgc:Math.max(kg, aforo)}; };
+const sugPrecio = () => { const z = zonaDe(norm(document.getElementById("p-dest").value)), x = extrasPed(), kg = x.kgc || 1, bul = +document.getElementById("p-bul").value || 1;
+  const pr = z ? Math.round(precio(z[1], kg, bul) + x.val * EXTRA.seguro) : 0; document.getElementById("p-sug").textContent = z ? `Tarifa sugerida: ${pesos(pr)} (ejemplo, zona ${z[1]})` : ""; return pr; };
+["p-dest","p-kg","p-bul","p-al","p-an","p-pr","p-val"].forEach(id => document.getElementById(id).addEventListener("input", sugPrecio));
+document.getElementById("f-ped").addEventListener("submit", e => {
+  e.preventDefault(); const v = id => document.getElementById(id).value;
+  traer(); const x = extrasPed(), o = {cli:v("p-cli").trim(), tel:v("p-tel").trim(), dest:v("p-dest").trim(), bul:+v("p-bul") || 1, kg:+v("p-kg") || 0, mod:v("p-mod"), pre:+v("p-pre") || sugPrecio(), est:"Nuevo", orig:"Mostrador", ...x};
+  if (x.med) o.nota = `${x.med}, peso cobrable ${x.kgc} kg${x.kgc > o.kg ? " (por volumen)" : ""}, valor declarado ${pesos(x.val)}, pago ${x.pago.toLowerCase()}`;
+  const firma = p => norm([p.cli, p.dest, p.bul, p.kg].join("|")), ya = S.pedidos.find(p => reciente(p.fecha) && firma(p) === firma(o));
+  if (repetido("p-dup", ya, "ped|" + firma(o), () => `Ya está cargado: pedido #${ya.id}, ${hhmm(ya.fecha)}. Si es otro envío igual, tocá Guardar de nuevo.`)) return;
+  nuevoPedido(o);
+  e.target.reset(); document.getElementById("p-sug").textContent = "";
+});
+// reiniciar borra todo: pide un segundo toque y no cambia de usuario
+const bReset = document.getElementById("reset"); let armado = 0;
+bReset.addEventListener("click", () => {
+  if (!esEnc()) return;
+  if (!armado) { bReset.textContent = "Tocá otra vez para borrar todo"; armado = setTimeout(() => { armado = 0; bReset.textContent = "Reiniciar demo"; }, 5000); return; }
+  clearTimeout(armado); armado = 0; bReset.textContent = "Reiniciar demo";
+  S = semilla(); S.chat.push({r:"sys", t:"Demo reiniciada.", h:new Date().toISOString()}); guardar(); pintarChat();
+  enCaja(() => { P = semillaPrivada(); }).then(aplicarRol);
+});
+// otra pestaña guardó algo: se muestra acá, sin tocar lo que se está escribiendo
+addEventListener("storage", e => {
+  if (e.key !== CLAVE && e.key !== CLAVE_CAJA) return; traer();
+  const escribe = id => document.getElementById(id).contains(document.activeElement);
+  const pintar = () => { pintarPedidos(); pintarApuntes(); pintarMosaicos(); if (!escribe("v-caja")) pintarCaja(); if (!escribe("msgs")) pintarChat(); };
+  if (e.key === CLAVE_CAJA && P) enCaja(() => false).then(pintar); else pintar();
+});
+// la compu del mostrador es compartida: si Juani se va y la deja abierta, a los 10 minutos sin uso la caja se cierra sola
+let ultimoUso = Date.now();
+["pointerdown", "keydown"].forEach(ev => addEventListener(ev, () => { ultimoUso = Date.now(); }, true));
+function cerrarPorInactividad(){ if (esEnc() && Date.now() - ultimoUso > 10 * 60e3) { salirA("m1"); aplicarRol(); } }
+setInterval(cerrarPorInactividad, 30000);
+const reloj = () => document.getElementById("reloj").textContent = hhmm(Date.now()); reloj(); setInterval(reloj, 30000);
+pintarChat(); pintarPedidos(); pintarMosaicos();
+abrirSesion().catch(() => salirA("m1")).then(() => { aplicarRol(); selU.disabled = false; });
+</script>
+</body>
+</html>
